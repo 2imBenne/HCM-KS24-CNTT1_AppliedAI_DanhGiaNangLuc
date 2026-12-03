@@ -8,7 +8,11 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Instant;
 import java.time.Duration;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.List;
 import java.util.Map;
 import org.springframework.beans.factory.annotation.Value;
@@ -18,6 +22,9 @@ import vn.rikkei.helpdesk.common.BusinessException;
 
 @Component
 public class AiLlmClient {
+
+    private static final long DEFAULT_RATE_LIMIT_WAIT_MILLIS = 1000L;
+    private static final long MAX_RATE_LIMIT_WAIT_MILLIS = 3000L;
 
     private final String baseUrl;
     private final String apiKey;
@@ -72,17 +79,11 @@ public class AiLlmClient {
             throw unavailable();
         }
 
-        final HttpResponse<String> response;
-        try {
-            response = httpClient.send(request,
-                    HttpResponse.BodyHandlers.ofString(java.nio.charset.StandardCharsets.UTF_8));
-        } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
-            throw unavailable();
-        } catch (IOException ex) {
-            throw unavailable();
+        HttpResponse<String> response = send(request);
+        if (response.statusCode() == 429) {
+            waitBeforeRateLimitRetry(response);
+            response = send(request);
         }
-
         if (response.statusCode() < 200 || response.statusCode() >= 300) {
             throw unavailable();
         }
@@ -104,6 +105,48 @@ public class AiLlmClient {
 
     private String completionsUrl() {
         return baseUrl.replaceAll("/+$", "") + "/chat/completions";
+    }
+
+    private HttpResponse<String> send(HttpRequest request) {
+        try {
+            return httpClient.send(request,
+                    HttpResponse.BodyHandlers.ofString(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw unavailable();
+        } catch (IOException ex) {
+            throw unavailable();
+        }
+    }
+
+    private void waitBeforeRateLimitRetry(HttpResponse<?> response) {
+        long waitMillis = retryAfterMillis(response);
+        if (waitMillis <= 0) {
+            return;
+        }
+        try {
+            Thread.sleep(Math.min(waitMillis, MAX_RATE_LIMIT_WAIT_MILLIS));
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw unavailable();
+        }
+    }
+
+    private long retryAfterMillis(HttpResponse<?> response) {
+        String value = response.headers().firstValue("Retry-After").orElse(null);
+        if (value == null || value.isBlank()) {
+            return DEFAULT_RATE_LIMIT_WAIT_MILLIS;
+        }
+        try {
+            return Math.min(Math.max(0L, Long.parseLong(value.trim())), 3L) * 1000L;
+        } catch (NumberFormatException ignored) {
+            try {
+                Instant retryAt = ZonedDateTime.parse(value, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant();
+                return Math.max(0L, Duration.between(Instant.now(), retryAt).toMillis());
+            } catch (DateTimeParseException | ArithmeticException ex) {
+                return DEFAULT_RATE_LIMIT_WAIT_MILLIS;
+            }
+        }
     }
 
     private BusinessException unavailable() {

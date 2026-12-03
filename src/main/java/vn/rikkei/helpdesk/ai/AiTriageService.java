@@ -10,6 +10,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -24,11 +26,13 @@ public class AiTriageService {
     private static final Set<String> PRIORITIES = Set.of("LOW", "MEDIUM", "HIGH", "URGENT");
     private static final int MAX_ARTICLES = 3;
     private static final int MAX_REPLY_CODE_POINTS = 1000;
+    private static final long CACHE_TTL_NANOS = java.time.Duration.ofMinutes(10).toNanos();
 
     private final ArticleRepository articleRepository;
     private final AiLlmClient llmClient;
     private final ObjectMapper objectMapper;
     private final String model;
+    private final ConcurrentMap<CacheKey, CacheEntry> cache = new ConcurrentHashMap<>();
 
     public AiTriageService(ArticleRepository articleRepository, AiLlmClient llmClient,
                            ObjectMapper objectMapper, @Value("${llm.model}") String model) {
@@ -39,13 +43,28 @@ public class AiTriageService {
     }
 
     public TriageResponse triage(TriageRequest request) {
+        CacheKey key = new CacheKey(normalizeCachePart(request.subject()), normalizeCachePart(request.body()));
+        long now = System.nanoTime();
+        CacheEntry cached = cache.get(key);
+        if (cached != null && now - cached.createdAtNanos() < CACHE_TTL_NANOS) {
+            return cached.response();
+        }
+        if (cached != null) {
+            cache.remove(key, cached);
+        }
+
         List<Article> articles = articleRepository.findAllByOrderByIdAsc();
         String systemPrompt = buildSystemPrompt(articles);
         String userPrompt = "subject: " + request.subject() + "\nbody: " + request.body();
+        TriageResponse response;
         for (int attempt = 0; attempt < 2; attempt++) {
             try {
                 String content = llmClient.complete(systemPrompt, userPrompt);
-                return toResponse(content, articles);
+                response = toResponse(content, articles);
+                long insertedAt = System.nanoTime();
+                cache.entrySet().removeIf(entry -> insertedAt - entry.getValue().createdAtNanos() >= CACHE_TTL_NANOS);
+                cache.put(key, new CacheEntry(response, insertedAt));
+                return response;
             } catch (BusinessException ex) {
                 if (!"AI_BAD_OUTPUT".equals(ex.getCode()) || attempt == 1) {
                     throw ex;
@@ -53,6 +72,10 @@ public class AiTriageService {
             }
         }
         throw badOutput();
+    }
+
+    private String normalizeCachePart(String value) {
+        return value.trim().toLowerCase(Locale.ROOT);
     }
 
     private String buildSystemPrompt(List<Article> articles) {
@@ -190,5 +213,11 @@ public class AiTriageService {
     private BusinessException badOutput() {
         return new BusinessException(HttpStatus.BAD_GATEWAY, "AI_BAD_OUTPUT",
                 "AI trả kết quả không hợp lệ");
+    }
+
+    private record CacheKey(String subject, String body) {
+    }
+
+    private record CacheEntry(TriageResponse response, long createdAtNanos) {
     }
 }
