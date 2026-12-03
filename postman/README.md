@@ -22,6 +22,7 @@ Mỗi lượt chạy tạo thêm hai ticket và đóng cả hai trong luồng ki
 - Phân công OPEN, đổi người phụ trách khi IN_PROGRESS, email không hợp lệ, ticket không tồn tại và trạng thái không được phân công.
 - Thống kê đối chiếu với toàn bộ ticket, đủ bốn khóa trong mỗi nhóm, kể cả khi bằng 0.
 - SLA đối chiếu với dữ liệu ticket và thời gian máy chủ, kiểm tra số giờ tròn, mức ưu tiên, ngưỡng SLA và thứ tự mức trễ.
+- AI triage: subject/body thiếu hoặc không hợp lệ trả `400 VALIDATION_FAILED` trước khi gọi service.
 - Bài viết hướng dẫn, lọc theo nhóm, cấu trúc lỗi 400/404/409 và kiểm tra không phát sinh 500.
 
 Các ca CSDL rỗng, biên SLA của đủ bốn mức ưu tiên và hai ticket có cùng mức trễ được kiểm tra riêng bằng JUnit trong `src/test/java/vn/rikkei/helpdesk`.
