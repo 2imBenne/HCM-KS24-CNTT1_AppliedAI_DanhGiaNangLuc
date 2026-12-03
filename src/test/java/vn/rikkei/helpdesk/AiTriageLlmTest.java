@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.hamcrest.Matchers.nullValue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -13,7 +14,11 @@ import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -32,6 +37,10 @@ class AiTriageLlmTest {
     private static final String MODEL_REPLY = """
             {"category":"BILLING","priority":"URGENT","articleIds":[3],"replyDraft":"Chào anh/chị, chúng tôi sẽ kiểm tra giao dịch."}
             """;
+    private static final CopyOnWriteArrayList<String> modelReplies = new CopyOnWriteArrayList<>();
+    private static final AtomicInteger requestCount = new AtomicInteger();
+    private static final AtomicReference<Integer> upstreamStatus = new AtomicReference<>(200);
+    private static final AtomicLong delayMillis = new AtomicLong();
     private static final AtomicReference<String> capturedBody = new AtomicReference<>();
     private static final AtomicReference<String> capturedAuthorization = new AtomicReference<>();
     private static HttpServer fakeLlm;
@@ -39,18 +48,51 @@ class AiTriageLlmTest {
     @Autowired
     private MockMvc mvc;
 
+    @BeforeEach
+    void resetFakeLlm() {
+        modelReplies.clear();
+        modelReplies.add(MODEL_REPLY.trim());
+        requestCount.set(0);
+        upstreamStatus.set(200);
+        delayMillis.set(0);
+        capturedBody.set(null);
+        capturedAuthorization.set(null);
+    }
+
     @DynamicPropertySource
     static void configureLlm(DynamicPropertyRegistry registry) throws IOException {
         fakeLlm = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         fakeLlm.createContext("/chat/completions", exchange -> {
+            int requestNumber = requestCount.getAndIncrement();
             capturedBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
             capturedAuthorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
-            byte[] response = ("{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":"
-                    + new ObjectMapper().writeValueAsString(MODEL_REPLY) + "}}]}")
-                    .getBytes(StandardCharsets.UTF_8);
+            try {
+                long delay = delayMillis.get();
+                if (delay > 0) {
+                    Thread.sleep(delay);
+                }
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                exchange.close();
+                return;
+            }
+            int statusCode = upstreamStatus.get();
+            byte[] response;
+            if (statusCode == 200) {
+                String reply = modelReplies.get(Math.min(requestNumber, modelReplies.size() - 1));
+                response = ("{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":"
+                        + new ObjectMapper().writeValueAsString(reply) + "}}]}")
+                        .getBytes(StandardCharsets.UTF_8);
+            } else {
+                response = "upstream error".getBytes(StandardCharsets.UTF_8);
+            }
             exchange.getResponseHeaders().add("Content-Type", "application/json; charset=utf-8");
-            exchange.sendResponseHeaders(200, response.length);
-            exchange.getResponseBody().write(response);
+            try {
+                exchange.sendResponseHeaders(statusCode, response.length);
+                exchange.getResponseBody().write(response);
+            } catch (IOException ignored) {
+                // The caller may have timed out while this fake server was delaying its response.
+            }
             exchange.close();
         });
         fakeLlm.start();
@@ -85,6 +127,7 @@ class AiTriageLlmTest {
                 .andExpect(jsonPath("$.model").value("fake-triage-model"))
                 .andReturn();
 
+        assertEquals(1, requestCount.get());
         assertEquals("Bearer test-key", capturedAuthorization.get());
         JsonNode request = new ObjectMapper().readTree(capturedBody.get());
         assertEquals("fake-triage-model", request.path("model").asText());
@@ -104,5 +147,112 @@ class AiTriageLlmTest {
 
         JsonNode apiResponse = new ObjectMapper().readTree(result.getResponse().getContentAsString());
         assertEquals("fake-triage-model", apiResponse.path("model").asText());
+    }
+
+    @Test
+    void chuanHoaGiaTriVaChiGiuToiDaBaBaiVietHopLeKhongTrung() throws Exception {
+        String longReply = "  " + "x".repeat(1005) + "  ";
+        modelReplies.set(0, "{\"category\":\" billing \",\"priority\":\"uRgEnT\","
+                + "\"articleIds\":[99999,3,3,1,2,4],\"replyDraft\":\"" + longReply + "\"}");
+
+        MvcResult response = mvc.perform(post("/api/ai/triage").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"subject\":\"Charge twice\",\"body\":\"Duplicate charge\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.category").value("BILLING"))
+                .andExpect(jsonPath("$.priority").value("URGENT"))
+                .andExpect(jsonPath("$.needsReview").value(false))
+                .andExpect(jsonPath("$.articles.length()").value(3))
+                .andExpect(jsonPath("$.articles[0].id").value(3))
+                .andExpect(jsonPath("$.articles[0].title").value("Hoàn tiền khi bị trừ tiền hai lần"))
+                .andExpect(jsonPath("$.articles[1].id").value(1))
+                .andExpect(jsonPath("$.articles[2].id").value(2))
+                .andReturn();
+        String replyDraft = new ObjectMapper().readTree(response.getResponse().getContentAsString())
+                .path("replyDraft").asText();
+        assertEquals(1000, replyDraft.codePointCount(0, replyDraft.length()));
+        assertFalse(replyDraft.startsWith(" "));
+        assertFalse(replyDraft.endsWith(" "));
+        assertEquals(1, requestCount.get());
+    }
+
+    @Test
+    void giaTriPhanLoaiKhongHopLeThanhNullVaCanRaSoat() throws Exception {
+        modelReplies.set(0, "{\"category\":\"FINANCE\",\"priority\":\"ASAP\","
+                + "\"articleIds\":[99999],\"replyDraft\":null}");
+
+        mvc.perform(post("/api/ai/triage").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"subject\":\"Subject\",\"body\":\"Body\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.category").value(nullValue()))
+                .andExpect(jsonPath("$.priority").value(nullValue()))
+                .andExpect(jsonPath("$.needsReview").value(true))
+                .andExpect(jsonPath("$.articles.length()").value(0))
+                .andExpect(jsonPath("$.replyDraft").value(""));
+        assertEquals(1, requestCount.get());
+    }
+
+    @Test
+    void jsonTrongMarkdownVaCoChuThuaDuocDocMaKhongThuLai() throws Exception {
+        modelReplies.set(0, "Kết quả phân loại:\n```json\n" + MODEL_REPLY.trim() + "\n```\nHết.");
+
+        mvc.perform(post("/api/ai/triage").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"subject\":\"Subject\",\"body\":\"Body\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.category").value("BILLING"));
+        assertEquals(1, requestCount.get());
+    }
+
+    @Test
+    void jsonSaiLanDauDuocGoiLaiDungMotLan() throws Exception {
+        modelReplies.set(0, "không phải JSON");
+        modelReplies.add(MODEL_REPLY.trim());
+
+        mvc.perform(post("/api/ai/triage").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"subject\":\"Subject\",\"body\":\"Body\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.category").value("BILLING"));
+        assertEquals(2, requestCount.get());
+    }
+
+    @Test
+    void jsonSaiHaiLanTra502VaKhongLoThongTinNoiBo() throws Exception {
+        modelReplies.set(0, "không phải JSON");
+
+        String response = mvc.perform(post("/api/ai/triage").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"subject\":\"Subject\",\"body\":\"Body\"}"))
+                .andExpect(status().isBadGateway())
+                .andExpect(jsonPath("$.error").value("AI_BAD_OUTPUT"))
+                .andReturn().getResponse().getContentAsString();
+
+        assertEquals(2, requestCount.get());
+        assertFalse(response.contains("test-key"));
+        assertFalse(response.contains("stackTrace"));
+    }
+
+    @Test
+    void upstreamTra429Tra503VaKhongThuLai() throws Exception {
+        upstreamStatus.set(429);
+
+        String response = mvc.perform(post("/api/ai/triage").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"subject\":\"Subject\",\"body\":\"Body\"}"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.error").value("AI_UNAVAILABLE"))
+                .andReturn().getResponse().getContentAsString();
+
+        assertEquals(1, requestCount.get());
+        assertFalse(response.contains("test-key"));
+        assertFalse(response.contains("stackTrace"));
+    }
+
+    @Test
+    void quaTimeoutTra503() throws Exception {
+        delayMillis.set(3500);
+
+        mvc.perform(post("/api/ai/triage").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"subject\":\"Subject\",\"body\":\"Body\"}"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.error").value("AI_UNAVAILABLE"));
+
+        assertEquals(1, requestCount.get());
     }
 }

@@ -5,8 +5,11 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -16,6 +19,11 @@ import vn.rikkei.helpdesk.common.BusinessException;
 
 @Service
 public class AiTriageService {
+
+    private static final Set<String> CATEGORIES = Set.of("ACCOUNT", "BILLING", "TECHNICAL", "SHIPPING");
+    private static final Set<String> PRIORITIES = Set.of("LOW", "MEDIUM", "HIGH", "URGENT");
+    private static final int MAX_ARTICLES = 3;
+    private static final int MAX_REPLY_CODE_POINTS = 1000;
 
     private final ArticleRepository articleRepository;
     private final AiLlmClient llmClient;
@@ -34,8 +42,17 @@ public class AiTriageService {
         List<Article> articles = articleRepository.findAllByOrderByIdAsc();
         String systemPrompt = buildSystemPrompt(articles);
         String userPrompt = "subject: " + request.subject() + "\nbody: " + request.body();
-        String content = llmClient.complete(systemPrompt, userPrompt);
-        return toResponse(content, articles);
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try {
+                String content = llmClient.complete(systemPrompt, userPrompt);
+                return toResponse(content, articles);
+            } catch (BusinessException ex) {
+                if (!"AI_BAD_OUTPUT".equals(ex.getCode()) || attempt == 1) {
+                    throw ex;
+                }
+            }
+        }
+        throw badOutput();
     }
 
     private String buildSystemPrompt(List<Article> articles) {
@@ -62,22 +79,66 @@ public class AiTriageService {
     }
 
     private TriageResponse toResponse(String content, List<Article> articles) {
-        final JsonNode result;
-        try {
-            result = objectMapper.readTree(content);
-        } catch (JsonProcessingException ex) {
-            throw badOutput();
-        }
-        if (result == null || !result.isObject()) {
-            throw badOutput();
-        }
-
-        String category = textOrNull(result.get("category"));
-        String priority = textOrNull(result.get("priority"));
-        String replyDraft = textOrEmpty(result.get("replyDraft"));
+        JsonNode result = readJsonObject(content);
+        String category = normalize(result.get("category"), CATEGORIES);
+        String priority = normalize(result.get("priority"), PRIORITIES);
+        String replyDraft = truncateReply(textOrEmpty(result.get("replyDraft")).trim());
         List<TriageResponse.ArticleSuggestion> suggestions = mapArticleIds(result.get("articleIds"), articles);
         return new TriageResponse(category, priority, suggestions, replyDraft,
                 category == null || priority == null, model);
+    }
+
+    private JsonNode readJsonObject(String content) {
+        if (content == null || content.isBlank()) {
+            throw badOutput();
+        }
+        int searchFrom = 0;
+        while (searchFrom < content.length()) {
+            int start = content.indexOf('{', searchFrom);
+            if (start < 0) {
+                break;
+            }
+            int end = findObjectEnd(content, start);
+            if (end >= 0) {
+                try {
+                    JsonNode candidate = objectMapper.readTree(content.substring(start, end + 1));
+                    if (candidate != null && candidate.isObject()) {
+                        return candidate;
+                    }
+                } catch (JsonProcessingException ignored) {
+                    // Extra prose or a Markdown fence may surround the actual JSON object.
+                }
+            }
+            searchFrom = start + 1;
+        }
+        throw badOutput();
+    }
+
+    private int findObjectEnd(String content, int start) {
+        int depth = 0;
+        boolean inString = false;
+        boolean escaped = false;
+        for (int i = start; i < content.length(); i++) {
+            char current = content.charAt(i);
+            if (inString) {
+                if (escaped) {
+                    escaped = false;
+                } else if (current == '\\') {
+                    escaped = true;
+                } else if (current == '"') {
+                    inString = false;
+                }
+                continue;
+            }
+            if (current == '"') {
+                inString = true;
+            } else if (current == '{') {
+                depth++;
+            } else if (current == '}' && --depth == 0) {
+                return i;
+            }
+        }
+        return -1;
     }
 
     private List<TriageResponse.ArticleSuggestion> mapArticleIds(JsonNode articleIds, List<Article> articles) {
@@ -89,24 +150,41 @@ public class AiTriageService {
             byId.put(article.getId(), article);
         }
         List<TriageResponse.ArticleSuggestion> suggestions = new ArrayList<>();
+        Set<Long> seenIds = new HashSet<>();
         for (JsonNode idNode : articleIds) {
-            if (!idNode.canConvertToLong()) {
+            if (!idNode.isIntegralNumber() || !idNode.canConvertToLong()) {
                 continue;
             }
-            Article article = byId.get(idNode.longValue());
-            if (article != null) {
+            long id = idNode.longValue();
+            Article article = byId.get(id);
+            if (article != null && seenIds.add(id)) {
                 suggestions.add(new TriageResponse.ArticleSuggestion(article.getId(), article.getTitle()));
+                if (suggestions.size() == MAX_ARTICLES) {
+                    break;
+                }
             }
         }
         return suggestions;
     }
 
-    private String textOrNull(JsonNode node) {
-        return node != null && node.isTextual() ? node.asText() : null;
+    private String normalize(JsonNode node, Set<String> allowedValues) {
+        if (node == null || !node.isTextual()) {
+            return null;
+        }
+        String value = node.asText().trim().toUpperCase(Locale.ROOT);
+        return allowedValues.contains(value) ? value : null;
     }
 
     private String textOrEmpty(JsonNode node) {
         return node != null && node.isTextual() ? node.asText() : "";
+    }
+
+    private String truncateReply(String reply) {
+        int codePoints = reply.codePointCount(0, reply.length());
+        if (codePoints <= MAX_REPLY_CODE_POINTS) {
+            return reply;
+        }
+        return reply.substring(0, reply.offsetByCodePoints(0, MAX_REPLY_CODE_POINTS));
     }
 
     private BusinessException badOutput() {
