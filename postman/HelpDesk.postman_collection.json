@@ -1,0 +1,1671 @@
+{
+  "info": {
+    "_postman_id": "ab39cfe4-12b9-5b9a-8836-ad8416da0c2d",
+    "name": "HelpDesk - API Tests",
+    "description": "Kiểm thử API ticket, B1-B3, phân công, SLA, thống kê và bài viết. Chạy toàn bộ collection theo thứ tự. Mỗi lượt tạo hai ticket riêng, lưu ID tự động và đóng cả hai. Đổi biến baseUrl nếu dùng cổng khác. Xem postman/README.md. Không chứa API key. Cập nhật collection này khi bổ sung hoặc sửa chức năng.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8080",
+      "type": "string"
+    }
+  ],
+  "event": [
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "pm.test('Content-Type là JSON', () => pm.expect(pm.response.headers.get('Content-Type')).to.include('application/json'));",
+          "pm.test('Không trả lỗi 500', () => pm.expect(pm.response.code).not.to.eql(500));"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "01 - Khởi tạo ticket kiểm thử",
+      "description": "Chạy từ đầu collection để tự tạo ID mới. Mỗi lượt tạo hai ticket và đóng cả hai ở cuối luồng.",
+      "item": [
+        {
+          "id": "1997fe21-05e0-568d-961b-dc9cfc92b0d3",
+          "name": "Tạo ticket URGENT và chuẩn hóa email",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/tickets",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerEmail\": \"POSTMAN.Customer@EXAMPLE.COM\",\n  \"subject\": \"Postman - trạng thái {{$guid}}\",\n  \"body\": \"Ticket kiểm tra phân công và đổi trạng thái.\",\n  \"priority\": \"URGENT\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "['ticketId', 'defaultTicketId', 'resolvedAt', 'snapshotTickets', 'serverOffsetMinutes'].forEach(key => pm.collectionVariables.unset(key));",
+                  "pm.collectionVariables.set('snapshotPage', 0);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+                  "const data = pm.response.json();",
+                  "pm.test(\"Đủ trường thông tin ticket\", () => {",
+                  "    pm.expect(data).to.have.all.keys('id', 'customerEmail', 'subject', 'body', 'category', 'priority', 'status', 'assignee', 'createdAt', 'resolvedAt');",
+                  "    pm.expect(data.id).to.be.a('number').above(0);",
+                  "    pm.expect(data.createdAt).to.be.a('string');",
+                  "});",
+                  "pm.test(\"Ticket có giá trị đúng\", () => {",
+                  "    const expected = {\"customerEmail\": \"postman.customer@example.com\", \"priority\": \"URGENT\", \"status\": \"OPEN\", \"assignee\": null, \"resolvedAt\": null};",
+                  "    Object.entries(expected).forEach(([key, value]) => pm.expect(data[key], key).to.eql(value));",
+                  "});",
+                  "",
+                  "pm.collectionVariables.set('ticketId', data.id);",
+                  "pm.test('Xác định thời gian máy chủ', () => {",
+                  "    const serverNow = Date.parse(pm.response.headers.get('Date'));",
+                  "    const localNow = Date.parse(data.createdAt + 'Z');",
+                  "    pm.expect(Number.isFinite(serverNow) && Number.isFinite(localNow)).to.eql(true);",
+                  "    pm.collectionVariables.set('serverOffsetMinutes', Math.round((localNow - serverNow) / 900000) * 15);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "id": "52271f8f-2996-50b4-b8df-46219d5ccdd4",
+          "name": "Tạo ticket với priority mặc định",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/tickets",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerEmail\": \"postman.default@example.com\",\n  \"subject\": \"Postman - mặc định {{$guid}}\",\n  \"body\": \"Ticket kiểm tra priority mặc định.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+                  "const data = pm.response.json();",
+                  "pm.test(\"Đủ trường thông tin ticket\", () => {",
+                  "    pm.expect(data).to.have.all.keys('id', 'customerEmail', 'subject', 'body', 'category', 'priority', 'status', 'assignee', 'createdAt', 'resolvedAt');",
+                  "    pm.expect(data.id).to.be.a('number').above(0);",
+                  "    pm.expect(data.createdAt).to.be.a('string');",
+                  "});",
+                  "pm.test(\"Ticket có giá trị đúng\", () => {",
+                  "    const expected = {\"priority\": \"MEDIUM\", \"status\": \"OPEN\", \"resolvedAt\": null};",
+                  "    Object.entries(expected).forEach(([key, value]) => pm.expect(data[key], key).to.eql(value));",
+                  "});",
+                  "pm.collectionVariables.set('defaultTicketId', data.id);"
+                ]
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "02 - API ticket và kiểm tra đầu vào",
+      "description": "Kiểm tra API có sẵn, bộ lọc, phân trang và định dạng lỗi.",
+      "item": [
+        {
+          "id": "42d004cf-3f6c-51f3-b94b-030276f82825",
+          "name": "Lấy ticket vừa tạo",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/tickets/{{ticketId}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const data = pm.response.json();",
+                  "pm.test(\"Đủ trường thông tin ticket\", () => {",
+                  "    pm.expect(data).to.have.all.keys('id', 'customerEmail', 'subject', 'body', 'category', 'priority', 'status', 'assignee', 'createdAt', 'resolvedAt');",
+                  "    pm.expect(data.id).to.be.a('number').above(0);",
+                  "    pm.expect(data.createdAt).to.be.a('string');",
+                  "});",
+                  "pm.test(\"Ticket có giá trị đúng\", () => {",
+                  "    const expected = {\"status\": \"OPEN\", \"priority\": \"URGENT\"};",
+                  "    Object.entries(expected).forEach(([key, value]) => pm.expect(data[key], key).to.eql(value));",
+                  "});",
+                  "pm.test('Đúng ID đã tạo', () => pm.expect(data.id).to.eql(Number(pm.collectionVariables.get('ticketId'))));"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "id": "a3b81371-c2a7-5513-b824-8cf5a86fd251",
+          "name": "Lọc OPEN và URGENT, phân trang size 1",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/tickets?status=OPEN&priority=URGENT&page=0&size=1"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const data = pm.response.json();",
+                  "pm.test('Phân trang và bộ lọc đúng', () => {",
+                  "    pm.expect(data).to.have.all.keys('content', 'page', 'size', 'totalElements', 'totalPages');",
+                  "    pm.expect(data.page).to.eql(0);",
+                  "    pm.expect(data.size).to.eql(1);",
+                  "    pm.expect(data.content).to.have.lengthOf(1);",
+                  "    pm.expect(data.totalElements).to.be.at.least(1);",
+                  "    pm.expect(data.totalPages).to.eql(data.totalElements);",
+                  "    data.content.forEach(x => { pm.expect(x.status).to.eql('OPEN'); pm.expect(x.priority).to.eql('URGENT'); });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "id": "29ef971b-fb86-52c1-a109-c1ad3cfd93b2",
+          "name": "Ticket không tồn tại trả 404",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/tickets/-1"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 404\", () => pm.response.to.have.status(404));",
+                  "const data = pm.response.json();",
+                  "pm.test(\"ApiError đúng cấu trúc, mã lỗi và đường dẫn\", () => {",
+                  "    pm.expect(data).to.have.all.keys('status', 'error', 'message', 'path', 'timestamp', 'details');",
+                  "    pm.expect(data.status).to.eql(404);",
+                  "    pm.expect(data.error).to.eql(\"NOT_FOUND\");",
+                  "    pm.expect(data.path).to.eql(pm.variables.replaceIn(pm.request.url.getPath()));",
+                  "    pm.expect(data.message).to.be.a('string').and.not.empty;",
+                  "    pm.expect(data.timestamp).to.be.a('string').and.not.empty;",
+                  "    pm.expect(data.details).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "id": "a7b8a3b3-f7d8-5582-bb40-2b15172381ea",
+          "name": "ID sai kiểu trả 400",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/tickets/not-a-number"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 400\", () => pm.response.to.have.status(400));",
+                  "const data = pm.response.json();",
+                  "pm.test(\"ApiError đúng cấu trúc, mã lỗi và đường dẫn\", () => {",
+                  "    pm.expect(data).to.have.all.keys('status', 'error', 'message', 'path', 'timestamp', 'details');",
+                  "    pm.expect(data.status).to.eql(400);",
+                  "    pm.expect(data.error).to.eql(\"BAD_REQUEST\");",
+                  "    pm.expect(data.path).to.eql(pm.variables.replaceIn(pm.request.url.getPath()));",
+                  "    pm.expect(data.message).to.be.a('string').and.not.empty;",
+                  "    pm.expect(data.timestamp).to.be.a('string').and.not.empty;",
+                  "    pm.expect(data.details).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "id": "22272081-cd9e-5941-8fc0-01947dfd300d",
+          "name": "Tạo ticket thiếu dữ liệu trả 400",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/tickets",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 400\", () => pm.response.to.have.status(400));",
+                  "const data = pm.response.json();",
+                  "pm.test(\"ApiError đúng cấu trúc, mã lỗi và đường dẫn\", () => {",
+                  "    pm.expect(data).to.have.all.keys('status', 'error', 'message', 'path', 'timestamp', 'details');",
+                  "    pm.expect(data.status).to.eql(400);",
+                  "    pm.expect(data.error).to.eql(\"VALIDATION_FAILED\");",
+                  "    pm.expect(data.path).to.eql(pm.variables.replaceIn(pm.request.url.getPath()));",
+                  "    pm.expect(data.message).to.be.a('string').and.not.empty;",
+                  "    pm.expect(data.timestamp).to.be.a('string').and.not.empty;",
+                  "    pm.expect(data.details).to.be.an('array');",
+                  "});",
+                  "pm.test(\"Có chi tiết trường sai\", () => pm.expect(data.details.map(x => x.field)).to.include(\"customerEmail\"));"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "id": "59fb01dd-49ec-5f27-8975-f7e19ebf1567",
+          "name": "JSON hỏng trả 400",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/tickets",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"customerEmail\":",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 400\", () => pm.response.to.have.status(400));",
+                  "const data = pm.response.json();",
+                  "pm.test(\"ApiError đúng cấu trúc, mã lỗi và đường dẫn\", () => {",
+                  "    pm.expect(data).to.have.all.keys('status', 'error', 'message', 'path', 'timestamp', 'details');",
+                  "    pm.expect(data.status).to.eql(400);",
+                  "    pm.expect(data.error).to.eql(\"BAD_REQUEST\");",
+                  "    pm.expect(data.path).to.eql(pm.variables.replaceIn(pm.request.url.getPath()));",
+                  "    pm.expect(data.message).to.be.a('string').and.not.empty;",
+                  "    pm.expect(data.timestamp).to.be.a('string').and.not.empty;",
+                  "    pm.expect(data.details).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "id": "b81bb8eb-97e9-5d82-bf58-49d4380c9633",
+          "name": "Page âm trả 400",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/tickets?page=-1"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 400\", () => pm.response.to.have.status(400));",
+                  "const data = pm.response.json();",
+                  "pm.test(\"ApiError đúng cấu trúc, mã lỗi và đường dẫn\", () => {",
+                  "    pm.expect(data).to.have.all.keys('status', 'error', 'message', 'path', 'timestamp', 'details');",
+                  "    pm.expect(data.status).to.eql(400);",
+                  "    pm.expect(data.error).to.eql(\"BAD_REQUEST\");",
+                  "    pm.expect(data.path).to.eql(pm.variables.replaceIn(pm.request.url.getPath()));",
+                  "    pm.expect(data.message).to.be.a('string').and.not.empty;",
+                  "    pm.expect(data.timestamp).to.be.a('string').and.not.empty;",
+                  "    pm.expect(data.details).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "id": "e2a5843a-532c-572f-bd4e-f62210dee03b",
+          "name": "Size vượt giới hạn trả 400",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/tickets?size=51"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 400\", () => pm.response.to.have.status(400));",
+                  "const data = pm.response.json();",
+                  "pm.test(\"ApiError đúng cấu trúc, mã lỗi và đường dẫn\", () => {",
+                  "    pm.expect(data).to.have.all.keys('status', 'error', 'message', 'path', 'timestamp', 'details');",
+                  "    pm.expect(data.status).to.eql(400);",
+                  "    pm.expect(data.error).to.eql(\"BAD_REQUEST\");",
+                  "    pm.expect(data.path).to.eql(pm.variables.replaceIn(pm.request.url.getPath()));",
+                  "    pm.expect(data.message).to.be.a('string').and.not.empty;",
+                  "    pm.expect(data.timestamp).to.be.a('string').and.not.empty;",
+                  "    pm.expect(data.details).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "03 - Bài viết hướng dẫn",
+      "description": "Kiểm tra danh sách bài viết và lọc theo nhóm.",
+      "item": [
+        {
+          "id": "a1ee91d8-8542-5b80-887f-50684bba29fd",
+          "name": "Lấy danh sách bài viết",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/articles"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const data = pm.response.json();",
+                  "pm.test('Danh sách bài viết hợp lệ và ID tăng dần', () => {",
+                  "    pm.expect(data).to.be.an('array');",
+                  "    data.forEach((x, i) => {",
+                  "        pm.expect(x).to.have.all.keys('id', 'title', 'category', 'content');",
+                  "        pm.expect(['ACCOUNT', 'BILLING', 'TECHNICAL', 'SHIPPING']).to.include(x.category);",
+                  "        if (i > 0) pm.expect(x.id).to.be.above(data[i - 1].id);",
+                  "    });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "id": "426cf1be-8efc-5137-8c3c-e9819c95252f",
+          "name": "Lọc bài viết BILLING bằng chữ thường",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/articles?category=billing"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const data = pm.response.json();",
+                  "pm.test('Chỉ có bài viết BILLING', () => { pm.expect(data).to.be.an('array'); data.forEach(x => pm.expect(x.category).to.eql('BILLING')); });"
+                ]
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "04 - Phân công và vòng đời trạng thái",
+      "description": "Kiểm tra B2, B3, phân công, lưu dữ liệu sau request và các lỗi nghiệp vụ.",
+      "item": [
+        {
+          "id": "98d2d742-bd0c-5cfb-98e4-291a6b91f1f4",
+          "name": "B2 - Chặn OPEN chuyển thẳng CLOSED",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/tickets/{{ticketId}}/status",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"CLOSED\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 409\", () => pm.response.to.have.status(409));",
+                  "const data = pm.response.json();",
+                  "pm.test(\"ApiError đúng cấu trúc, mã lỗi và đường dẫn\", () => {",
+                  "    pm.expect(data).to.have.all.keys('status', 'error', 'message', 'path', 'timestamp', 'details');",
+                  "    pm.expect(data.status).to.eql(409);",
+                  "    pm.expect(data.error).to.eql(\"INVALID_TRANSITION\");",
+                  "    pm.expect(data.path).to.eql(pm.variables.replaceIn(pm.request.url.getPath()));",
+                  "    pm.expect(data.message).to.be.a('string').and.not.empty;",
+                  "    pm.expect(data.timestamp).to.be.a('string').and.not.empty;",
+                  "    pm.expect(data.details).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "id": "53672a8f-2ee1-5220-980c-ef8246433a36",
+          "name": "B2 - Ticket vẫn OPEN sau lần đổi bị từ chối",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/tickets/{{ticketId}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const data = pm.response.json();",
+                  "pm.test(\"Đủ trường thông tin ticket\", () => {",
+                  "    pm.expect(data).to.have.all.keys('id', 'customerEmail', 'subject', 'body', 'category', 'priority', 'status', 'assignee', 'createdAt', 'resolvedAt');",
+                  "    pm.expect(data.id).to.be.a('number').above(0);",
+                  "    pm.expect(data.createdAt).to.be.a('string');",
+                  "});",
+                  "pm.test(\"Ticket có giá trị đúng\", () => {",
+                  "    const expected = {\"status\": \"OPEN\", \"resolvedAt\": null, \"assignee\": null};",
+                  "    Object.entries(expected).forEach(([key, value]) => pm.expect(data[key], key).to.eql(value));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "id": "e500e7be-303b-5553-8d85-1f57a93f8375",
+          "name": "Trạng thái không hợp lệ trả 400",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/tickets/{{ticketId}}/status",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"INVALID\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 400\", () => pm.response.to.have.status(400));",
+                  "const data = pm.response.json();",
+                  "pm.test(\"ApiError đúng cấu trúc, mã lỗi và đường dẫn\", () => {",
+                  "    pm.expect(data).to.have.all.keys('status', 'error', 'message', 'path', 'timestamp', 'details');",
+                  "    pm.expect(data.status).to.eql(400);",
+                  "    pm.expect(data.error).to.eql(\"VALIDATION_FAILED\");",
+                  "    pm.expect(data.path).to.eql(pm.variables.replaceIn(pm.request.url.getPath()));",
+                  "    pm.expect(data.message).to.be.a('string').and.not.empty;",
+                  "    pm.expect(data.timestamp).to.be.a('string').and.not.empty;",
+                  "    pm.expect(data.details).to.be.an('array');",
+                  "});",
+                  "pm.test(\"Có chi tiết trường sai\", () => pm.expect(data.details.map(x => x.field)).to.include(\"status\"));"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "id": "12a99678-58c4-53be-af2f-a0bc5b6463df",
+          "name": "Email nhân viên sai trả 400",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/tickets/{{ticketId}}/assign",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"assignee\": \"not-an-email\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 400\", () => pm.response.to.have.status(400));",
+                  "const data = pm.response.json();",
+                  "pm.test(\"ApiError đúng cấu trúc, mã lỗi và đường dẫn\", () => {",
+                  "    pm.expect(data).to.have.all.keys('status', 'error', 'message', 'path', 'timestamp', 'details');",
+                  "    pm.expect(data.status).to.eql(400);",
+                  "    pm.expect(data.error).to.eql(\"VALIDATION_FAILED\");",
+                  "    pm.expect(data.path).to.eql(pm.variables.replaceIn(pm.request.url.getPath()));",
+                  "    pm.expect(data.message).to.be.a('string').and.not.empty;",
+                  "    pm.expect(data.timestamp).to.be.a('string').and.not.empty;",
+                  "    pm.expect(data.details).to.be.an('array');",
+                  "});",
+                  "pm.test(\"Có chi tiết trường sai\", () => pm.expect(data.details.map(x => x.field)).to.include(\"assignee\"));"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "id": "8f19f243-d529-5db1-a122-287f0f522af0",
+          "name": "Thiếu email nhân viên trả 400",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/tickets/{{ticketId}}/assign",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 400\", () => pm.response.to.have.status(400));",
+                  "const data = pm.response.json();",
+                  "pm.test(\"ApiError đúng cấu trúc, mã lỗi và đường dẫn\", () => {",
+                  "    pm.expect(data).to.have.all.keys('status', 'error', 'message', 'path', 'timestamp', 'details');",
+                  "    pm.expect(data.status).to.eql(400);",
+                  "    pm.expect(data.error).to.eql(\"VALIDATION_FAILED\");",
+                  "    pm.expect(data.path).to.eql(pm.variables.replaceIn(pm.request.url.getPath()));",
+                  "    pm.expect(data.message).to.be.a('string').and.not.empty;",
+                  "    pm.expect(data.timestamp).to.be.a('string').and.not.empty;",
+                  "    pm.expect(data.details).to.be.an('array');",
+                  "});",
+                  "pm.test(\"Có chi tiết trường sai\", () => pm.expect(data.details.map(x => x.field)).to.include(\"assignee\"));"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "id": "b8d3269d-9721-5df3-b41b-f1c642aea7ba",
+          "name": "Phân công ticket không tồn tại trả 404",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/tickets/-1/assign",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"assignee\": \"cs5@helpdesk.vn\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 404\", () => pm.response.to.have.status(404));",
+                  "const data = pm.response.json();",
+                  "pm.test(\"ApiError đúng cấu trúc, mã lỗi và đường dẫn\", () => {",
+                  "    pm.expect(data).to.have.all.keys('status', 'error', 'message', 'path', 'timestamp', 'details');",
+                  "    pm.expect(data.status).to.eql(404);",
+                  "    pm.expect(data.error).to.eql(\"NOT_FOUND\");",
+                  "    pm.expect(data.path).to.eql(pm.variables.replaceIn(pm.request.url.getPath()));",
+                  "    pm.expect(data.message).to.be.a('string').and.not.empty;",
+                  "    pm.expect(data.timestamp).to.be.a('string').and.not.empty;",
+                  "    pm.expect(data.details).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "id": "9843bbc3-8959-540a-bf82-d27d31529268",
+          "name": "Phân công OPEN, lưu email chữ thường",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/tickets/{{ticketId}}/assign",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"assignee\": \"CS5@HELPDESK.VN\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const data = pm.response.json();",
+                  "pm.test(\"Đủ trường thông tin ticket\", () => {",
+                  "    pm.expect(data).to.have.all.keys('id', 'customerEmail', 'subject', 'body', 'category', 'priority', 'status', 'assignee', 'createdAt', 'resolvedAt');",
+                  "    pm.expect(data.id).to.be.a('number').above(0);",
+                  "    pm.expect(data.createdAt).to.be.a('string');",
+                  "});",
+                  "pm.test(\"Ticket có giá trị đúng\", () => {",
+                  "    const expected = {\"status\": \"IN_PROGRESS\", \"assignee\": \"cs5@helpdesk.vn\", \"resolvedAt\": null};",
+                  "    Object.entries(expected).forEach(([key, value]) => pm.expect(data[key], key).to.eql(value));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "id": "cdc0185c-8eae-5d29-9cae-b1b166175e64",
+          "name": "Đổi người phụ trách khi IN_PROGRESS",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/tickets/{{ticketId}}/assign",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"assignee\": \"CS9@HELPDESK.VN\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const data = pm.response.json();",
+                  "pm.test(\"Đủ trường thông tin ticket\", () => {",
+                  "    pm.expect(data).to.have.all.keys('id', 'customerEmail', 'subject', 'body', 'category', 'priority', 'status', 'assignee', 'createdAt', 'resolvedAt');",
+                  "    pm.expect(data.id).to.be.a('number').above(0);",
+                  "    pm.expect(data.createdAt).to.be.a('string');",
+                  "});",
+                  "pm.test(\"Ticket có giá trị đúng\", () => {",
+                  "    const expected = {\"status\": \"IN_PROGRESS\", \"assignee\": \"cs9@helpdesk.vn\", \"resolvedAt\": null};",
+                  "    Object.entries(expected).forEach(([key, value]) => pm.expect(data[key], key).to.eql(value));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "id": "b7f0b46f-1a68-5633-8069-b8e6cbdcc160",
+          "name": "B3 - Chuyển RESOLVED và ghi resolvedAt",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/tickets/{{ticketId}}/status",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"RESOLVED\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const data = pm.response.json();",
+                  "pm.test(\"Đủ trường thông tin ticket\", () => {",
+                  "    pm.expect(data).to.have.all.keys('id', 'customerEmail', 'subject', 'body', 'category', 'priority', 'status', 'assignee', 'createdAt', 'resolvedAt');",
+                  "    pm.expect(data.id).to.be.a('number').above(0);",
+                  "    pm.expect(data.createdAt).to.be.a('string');",
+                  "});",
+                  "pm.test(\"Ticket có giá trị đúng\", () => {",
+                  "    const expected = {\"status\": \"RESOLVED\", \"assignee\": \"cs9@helpdesk.vn\"};",
+                  "    Object.entries(expected).forEach(([key, value]) => pm.expect(data[key], key).to.eql(value));",
+                  "});",
+                  "pm.test('Có resolvedAt', () => pm.expect(data.resolvedAt).to.be.a('string').and.not.empty); pm.collectionVariables.set('resolvedAt', data.resolvedAt);"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "id": "80394dc2-67fe-5724-a07d-70ed60ef1243",
+          "name": "B3 - resolvedAt được lưu và đọc lại đúng",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/tickets/{{ticketId}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const data = pm.response.json();",
+                  "pm.test(\"Đủ trường thông tin ticket\", () => {",
+                  "    pm.expect(data).to.have.all.keys('id', 'customerEmail', 'subject', 'body', 'category', 'priority', 'status', 'assignee', 'createdAt', 'resolvedAt');",
+                  "    pm.expect(data.id).to.be.a('number').above(0);",
+                  "    pm.expect(data.createdAt).to.be.a('string');",
+                  "});",
+                  "pm.test(\"Ticket có giá trị đúng\", () => {",
+                  "    const expected = {\"status\": \"RESOLVED\", \"assignee\": \"cs9@helpdesk.vn\"};",
+                  "    Object.entries(expected).forEach(([key, value]) => pm.expect(data[key], key).to.eql(value));",
+                  "});",
+                  "pm.test('resolvedAt đã lưu', () => pm.expect(data.resolvedAt).to.eql(pm.collectionVariables.get('resolvedAt')));"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "id": "88c9384e-df9e-507e-8bb7-1c169df552fb",
+          "name": "Không phân công ticket RESOLVED",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/tickets/{{ticketId}}/assign",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"assignee\": \"cs5@helpdesk.vn\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 409\", () => pm.response.to.have.status(409));",
+                  "const data = pm.response.json();",
+                  "pm.test(\"ApiError đúng cấu trúc, mã lỗi và đường dẫn\", () => {",
+                  "    pm.expect(data).to.have.all.keys('status', 'error', 'message', 'path', 'timestamp', 'details');",
+                  "    pm.expect(data.status).to.eql(409);",
+                  "    pm.expect(data.error).to.eql(\"INVALID_STATE\");",
+                  "    pm.expect(data.path).to.eql(pm.variables.replaceIn(pm.request.url.getPath()));",
+                  "    pm.expect(data.message).to.be.a('string').and.not.empty;",
+                  "    pm.expect(data.timestamp).to.be.a('string').and.not.empty;",
+                  "    pm.expect(data.details).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "id": "33e51060-30e3-55b2-a353-120bb78c7464",
+          "name": "B3 - Mở lại IN_PROGRESS, xóa resolvedAt",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/tickets/{{ticketId}}/status",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"IN_PROGRESS\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const data = pm.response.json();",
+                  "pm.test(\"Đủ trường thông tin ticket\", () => {",
+                  "    pm.expect(data).to.have.all.keys('id', 'customerEmail', 'subject', 'body', 'category', 'priority', 'status', 'assignee', 'createdAt', 'resolvedAt');",
+                  "    pm.expect(data.id).to.be.a('number').above(0);",
+                  "    pm.expect(data.createdAt).to.be.a('string');",
+                  "});",
+                  "pm.test(\"Ticket có giá trị đúng\", () => {",
+                  "    const expected = {\"status\": \"IN_PROGRESS\", \"resolvedAt\": null, \"assignee\": \"cs9@helpdesk.vn\"};",
+                  "    Object.entries(expected).forEach(([key, value]) => pm.expect(data[key], key).to.eql(value));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "id": "f70c000a-cf9f-5211-9ba5-e4666986df38",
+          "name": "B3 - Đọc lại ticket đã mở lại",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/tickets/{{ticketId}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const data = pm.response.json();",
+                  "pm.test(\"Đủ trường thông tin ticket\", () => {",
+                  "    pm.expect(data).to.have.all.keys('id', 'customerEmail', 'subject', 'body', 'category', 'priority', 'status', 'assignee', 'createdAt', 'resolvedAt');",
+                  "    pm.expect(data.id).to.be.a('number').above(0);",
+                  "    pm.expect(data.createdAt).to.be.a('string');",
+                  "});",
+                  "pm.test(\"Ticket có giá trị đúng\", () => {",
+                  "    const expected = {\"status\": \"IN_PROGRESS\", \"resolvedAt\": null};",
+                  "    Object.entries(expected).forEach(([key, value]) => pm.expect(data[key], key).to.eql(value));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "id": "3c7a5381-2dc4-5e7f-a989-9e2273d1d1b2",
+          "name": "Giải quyết lại ticket",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/tickets/{{ticketId}}/status",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"RESOLVED\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const data = pm.response.json();",
+                  "pm.test(\"Đủ trường thông tin ticket\", () => {",
+                  "    pm.expect(data).to.have.all.keys('id', 'customerEmail', 'subject', 'body', 'category', 'priority', 'status', 'assignee', 'createdAt', 'resolvedAt');",
+                  "    pm.expect(data.id).to.be.a('number').above(0);",
+                  "    pm.expect(data.createdAt).to.be.a('string');",
+                  "});",
+                  "pm.test(\"Ticket có giá trị đúng\", () => {",
+                  "    const expected = {\"status\": \"RESOLVED\"};",
+                  "    Object.entries(expected).forEach(([key, value]) => pm.expect(data[key], key).to.eql(value));",
+                  "});",
+                  "pm.test('Có resolvedAt mới', () => pm.expect(data.resolvedAt).to.be.a('string').and.not.empty); pm.collectionVariables.set('resolvedAt', data.resolvedAt);"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "id": "bb0ee339-9318-52e2-84c0-bd531db4ac50",
+          "name": "Đóng ticket, giữ nguyên resolvedAt",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/tickets/{{ticketId}}/status",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"CLOSED\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const data = pm.response.json();",
+                  "pm.test(\"Đủ trường thông tin ticket\", () => {",
+                  "    pm.expect(data).to.have.all.keys('id', 'customerEmail', 'subject', 'body', 'category', 'priority', 'status', 'assignee', 'createdAt', 'resolvedAt');",
+                  "    pm.expect(data.id).to.be.a('number').above(0);",
+                  "    pm.expect(data.createdAt).to.be.a('string');",
+                  "});",
+                  "pm.test(\"Ticket có giá trị đúng\", () => {",
+                  "    const expected = {\"status\": \"CLOSED\"};",
+                  "    Object.entries(expected).forEach(([key, value]) => pm.expect(data[key], key).to.eql(value));",
+                  "});",
+                  "pm.test('Giữ resolvedAt khi đóng', () => pm.expect(data.resolvedAt).to.eql(pm.collectionVariables.get('resolvedAt')));"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "id": "7a531e8a-b0d2-5003-8bdf-c1aaa921fc66",
+          "name": "Không phân công ticket CLOSED",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/tickets/{{ticketId}}/assign",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"assignee\": \"cs5@helpdesk.vn\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 409\", () => pm.response.to.have.status(409));",
+                  "const data = pm.response.json();",
+                  "pm.test(\"ApiError đúng cấu trúc, mã lỗi và đường dẫn\", () => {",
+                  "    pm.expect(data).to.have.all.keys('status', 'error', 'message', 'path', 'timestamp', 'details');",
+                  "    pm.expect(data.status).to.eql(409);",
+                  "    pm.expect(data.error).to.eql(\"INVALID_STATE\");",
+                  "    pm.expect(data.path).to.eql(pm.variables.replaceIn(pm.request.url.getPath()));",
+                  "    pm.expect(data.message).to.be.a('string').and.not.empty;",
+                  "    pm.expect(data.timestamp).to.be.a('string').and.not.empty;",
+                  "    pm.expect(data.details).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "id": "8feb259b-b120-5192-8927-bb16cdb2b49f",
+          "name": "Không mở lại ticket CLOSED",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/tickets/{{ticketId}}/status",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"IN_PROGRESS\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 409\", () => pm.response.to.have.status(409));",
+                  "const data = pm.response.json();",
+                  "pm.test(\"ApiError đúng cấu trúc, mã lỗi và đường dẫn\", () => {",
+                  "    pm.expect(data).to.have.all.keys('status', 'error', 'message', 'path', 'timestamp', 'details');",
+                  "    pm.expect(data.status).to.eql(409);",
+                  "    pm.expect(data.error).to.eql(\"INVALID_TRANSITION\");",
+                  "    pm.expect(data.path).to.eql(pm.variables.replaceIn(pm.request.url.getPath()));",
+                  "    pm.expect(data.message).to.be.a('string').and.not.empty;",
+                  "    pm.expect(data.timestamp).to.be.a('string').and.not.empty;",
+                  "    pm.expect(data.details).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "id": "879aa0aa-294e-558a-9c07-7253464f436e",
+          "name": "Ticket mặc định chuyển OPEN sang IN_PROGRESS",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/tickets/{{defaultTicketId}}/status",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"IN_PROGRESS\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const data = pm.response.json();",
+                  "pm.test(\"Đủ trường thông tin ticket\", () => {",
+                  "    pm.expect(data).to.have.all.keys('id', 'customerEmail', 'subject', 'body', 'category', 'priority', 'status', 'assignee', 'createdAt', 'resolvedAt');",
+                  "    pm.expect(data.id).to.be.a('number').above(0);",
+                  "    pm.expect(data.createdAt).to.be.a('string');",
+                  "});",
+                  "pm.test(\"Ticket có giá trị đúng\", () => {",
+                  "    const expected = {\"status\": \"IN_PROGRESS\", \"resolvedAt\": null};",
+                  "    Object.entries(expected).forEach(([key, value]) => pm.expect(data[key], key).to.eql(value));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "id": "9bc5c04f-31cd-5c86-81a9-bbebe5cce35b",
+          "name": "Giải quyết ticket mặc định",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/tickets/{{defaultTicketId}}/status",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"RESOLVED\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const data = pm.response.json();",
+                  "pm.test(\"Đủ trường thông tin ticket\", () => {",
+                  "    pm.expect(data).to.have.all.keys('id', 'customerEmail', 'subject', 'body', 'category', 'priority', 'status', 'assignee', 'createdAt', 'resolvedAt');",
+                  "    pm.expect(data.id).to.be.a('number').above(0);",
+                  "    pm.expect(data.createdAt).to.be.a('string');",
+                  "});",
+                  "pm.test(\"Ticket có giá trị đúng\", () => {",
+                  "    const expected = {\"status\": \"RESOLVED\"};",
+                  "    Object.entries(expected).forEach(([key, value]) => pm.expect(data[key], key).to.eql(value));",
+                  "});",
+                  "pm.test('Có resolvedAt', () => pm.expect(data.resolvedAt).to.be.a('string').and.not.empty);"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "id": "67081a11-561d-537b-8d43-a790c2a3a6d3",
+          "name": "Đóng ticket mặc định",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/tickets/{{defaultTicketId}}/status",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"CLOSED\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const data = pm.response.json();",
+                  "pm.test(\"Đủ trường thông tin ticket\", () => {",
+                  "    pm.expect(data).to.have.all.keys('id', 'customerEmail', 'subject', 'body', 'category', 'priority', 'status', 'assignee', 'createdAt', 'resolvedAt');",
+                  "    pm.expect(data.id).to.be.a('number').above(0);",
+                  "    pm.expect(data.createdAt).to.be.a('string');",
+                  "});",
+                  "pm.test(\"Ticket có giá trị đúng\", () => {",
+                  "    const expected = {\"status\": \"CLOSED\"};",
+                  "    Object.entries(expected).forEach(([key, value]) => pm.expect(data[key], key).to.eql(value));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "05 - Thứ tự danh sách, thống kê và SLA",
+      "description": "Tự đọc tất cả trang để đối chiếu toàn bộ dữ liệu, không cố định ID hoặc số lượng ticket.",
+      "item": [
+        {
+          "id": "36d8c9d5-4bb2-5cb1-ad07-6f453ec6bf3a",
+          "name": "B1 - Đọc toàn bộ các trang và kiểm tra mới nhất trước",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/tickets?page={{snapshotPage}}&size=50"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('snapshotPage')) pm.collectionVariables.set('snapshotPage', 0);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const data = pm.response.json();",
+                  "const page = Number(pm.collectionVariables.get('snapshotPage') || 0);",
+                  "pm.test('Thông tin phân trang hợp lệ', () => {",
+                  "    pm.expect(data.content).to.be.an('array');",
+                  "    pm.expect(data.page).to.eql(page);",
+                  "    pm.expect(data.size).to.eql(50);",
+                  "    pm.expect(data.totalPages).to.be.a('number').within(0, 10000);",
+                  "    pm.expect(data.totalElements).to.be.a('number').at.least(0);",
+                  "});",
+                  "if (page === 0) pm.collectionVariables.set('snapshotTickets', '[]');",
+                  "const tickets = JSON.parse(pm.collectionVariables.get('snapshotTickets') || '[]').concat(data.content);",
+                  "pm.collectionVariables.set('snapshotTickets', JSON.stringify(tickets));",
+                  "if (page + 1 < data.totalPages && page < 9999) {",
+                  "    pm.collectionVariables.set('snapshotPage', page + 1);",
+                  "    pm.execution.setNextRequest(pm.info.requestId);",
+                  "} else {",
+                  "    pm.collectionVariables.set('snapshotPage', 0);",
+                  "    pm.test('Đã đọc đủ ticket, không trùng ID', () => {",
+                  "        pm.expect(tickets.length).to.eql(data.totalElements);",
+                  "        pm.expect(new Set(tickets.map(x => x.id)).size).to.eql(tickets.length);",
+                  "    });",
+                  "    pm.test('B1: createdAt giảm dần, bằng nhau thì ID giảm dần', () => {",
+                  "        const key = x => { const parts = x.createdAt.split('.'); return parts[0] + '.' + (parts[1] || '').padEnd(9, '0'); };",
+                  "        for (let i = 1; i < tickets.length; i++) {",
+                  "            const before = tickets[i - 1], after = tickets[i];",
+                  "            pm.expect(key(before) > key(after) || (key(before) === key(after) && before.id > after.id)).to.eql(true);",
+                  "        }",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "id": "59e5f22f-8cd9-5d0c-8eed-6bc2cde100ed",
+          "name": "Thống kê khớp toàn bộ ticket và đủ khóa bằng 0",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/tickets/stats"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const data = pm.response.json();",
+                  "const tickets = JSON.parse(pm.collectionVariables.get('snapshotTickets') || '[]');",
+                  "const byStatus = {OPEN: 0, IN_PROGRESS: 0, RESOLVED: 0, CLOSED: 0};",
+                  "const byPriority = {LOW: 0, MEDIUM: 0, HIGH: 0, URGENT: 0};",
+                  "tickets.forEach(x => { byStatus[x.status]++; byPriority[x.priority]++; });",
+                  "pm.test('Đủ trường và đúng total', () => {",
+                  "    pm.expect(data).to.have.all.keys('total', 'byStatus', 'byPriority');",
+                  "    pm.expect(data.total).to.eql(tickets.length);",
+                  "});",
+                  "pm.test('Đúng đủ 4 trạng thái, kể cả khóa bằng 0', () => pm.expect(data.byStatus).to.deep.eql(byStatus));",
+                  "pm.test('Đúng đủ 4 mức ưu tiên, kể cả khóa bằng 0', () => pm.expect(data.byPriority).to.deep.eql(byPriority));"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "id": "0ad4d3b1-9686-539b-9d05-63a8df87f9ae",
+          "name": "SLA khớp dữ liệu, số giờ và thứ tự mức trễ",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/tickets/sla-breaches"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const data = pm.response.json();",
+                  "const tickets = JSON.parse(pm.collectionVariables.get('snapshotTickets') || '[]');",
+                  "const source = new Map(tickets.map(x => [x.id, x]));",
+                  "const limits = {URGENT: 4, HIGH: 24, MEDIUM: 72, LOW: 168};",
+                  "const serverNow = Date.parse(pm.response.headers.get('Date'));",
+                  "const offset = Number(pm.collectionVariables.get('serverOffsetMinutes')) * 60000;",
+                  "const hours = (x, margin) => Math.max(0, Math.floor((serverNow + margin - (Date.parse(x.createdAt + 'Z') - offset)) / 3600000));",
+                  "pm.test('Danh sách SLA không trùng ID', () => {",
+                  "    pm.expect(data).to.be.an('array');",
+                  "    pm.expect(new Set(data.map(x => x.id)).size).to.eql(data.length);",
+                  "});",
+                  "pm.test('Đúng dữ liệu, SLA và giờ tròn theo thời gian máy chủ', () => {",
+                  "    pm.expect(Number.isFinite(serverNow) && Number.isFinite(offset)).to.eql(true);",
+                  "    data.forEach(x => {",
+                  "        pm.expect(x).to.have.all.keys('id', 'subject', 'priority', 'status', 'createdAt', 'hoursOpen', 'slaHours');",
+                  "        pm.expect(source.has(x.id)).to.eql(true);",
+                  "        const original = source.get(x.id);",
+                  "        ['subject', 'priority', 'status', 'createdAt'].forEach(key => pm.expect(x[key], key).to.eql(original[key]));",
+                  "        pm.expect(['OPEN', 'IN_PROGRESS']).to.include(x.status);",
+                  "        pm.expect(x.slaHours).to.eql(limits[x.priority]);",
+                  "        pm.expect(Number.isInteger(x.hoursOpen)).to.eql(true);",
+                  "        pm.expect(x.hoursOpen).to.be.within(hours(original, 0), hours(original, 1000));",
+                  "        pm.expect(x.hoursOpen).to.be.above(x.slaHours);",
+                  "    });",
+                  "});",
+                  "pm.test('Không bỏ sót ticket trễ hoặc thêm ticket chưa trễ', () => {",
+                  "    const ids = new Set(data.map(x => x.id));",
+                  "    tickets.forEach(x => {",
+                  "        if (!['OPEN', 'IN_PROGRESS'].includes(x.status)) pm.expect(ids.has(x.id)).to.eql(false);",
+                  "        else if (hours(x, 0) > limits[x.priority]) pm.expect(ids.has(x.id), 'Thiếu ticket ' + x.id).to.eql(true);",
+                  "        else if (hours(x, 1000) <= limits[x.priority]) pm.expect(ids.has(x.id), 'Ticket chưa trễ ' + x.id).to.eql(false);",
+                  "    });",
+                  "});",
+                  "pm.test('Mức trễ giảm dần, bằng nhau thì ID tăng dần', () => {",
+                  "    for (let i = 1; i < data.length; i++) {",
+                  "        const a = data[i - 1], b = data[i];",
+                  "        const da = a.hoursOpen - a.slaHours, db = b.hoursOpen - b.slaHours;",
+                  "        pm.expect(da > db || (da === db && a.id < b.id)).to.eql(true);",
+                  "    }",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    }
+  ]
+}
